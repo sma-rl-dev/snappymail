@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "app": "snappymail",
+  "credentials": "alice@example.com / AlicePass123! (primary), bob@example.com / BobPass123! (secondary), admin / SnappyAdmin123! (/?admin)",
+  "seed_command": "./tester-env seed",
+  "verify_command": "./tester-env verify",
+  "reset_command": "./tester-env reset && ./tester-env deploy && ./tester-env seed",
+  "notes": "Seeded by tester-env-content/seed.py using fixed dataset tester-env-content/seed_data.py (Northstar Labs / example.com). IMAP folders and RFC822 messages are populated deterministically via Dovecot IMAP APPEND with fixed UTC INTERNALDATEs; identities, user preferences, SQLite contacts, and Sieve filters (rainloop.user) are seeded via SnappyMail JSON API. Re-running ./tester-env seed clears seeded folders and contacts first so repeated seed runs are idempotent.",
+  "requirements": {
+    "populated-inbox-with-flags-and-dates": {
+      "status": "present",
+      "evidence": "alice@example.com INBOX holds 8 deterministic emails with fixed UTC timestamps (2026-10-12 to 2026-10-28): 3 unread ('Q4 Checkout API Latency Review' [Flagged], 'Design Review: Updated Billing Banner', 'Staging PostgreSQL Backup Verification') and 5 read (including flagged 'Re: Q4 Launch Plan & Milestone Sign-off', 'Q4 Launch Plan & Milestone Sign-off', 'October Cloud Hosting Statement - INV-2026-104', 'Regression Suite Results for Build 3.3.2', 'Quarterly SSH Key Rotation Reminder for Staging Deploy Hosts')."
+    },
+    "threaded-conversation-across-folders": {
+      "status": "present",
+      "evidence": "3-message thread 'Q4 Launch Plan & Milestone Sign-off' linked via Message-ID/In-Reply-To/References spanning alice@example.com INBOX (root + final reply) and Sent (middle reply), plus matching thread entry in bob@example.com INBOX."
+    },
+    "standard-and-custom-imap-folders": {
+      "status": "present",
+      "evidence": "alice@example.com has 8 subscribed IMAP folders: INBOX (8, 3 unread), Sent (3, 0 unread), Drafts (2 editable drafts, 0 unread), Archive (2, 0 unread), Trash (1, 0 unread), Junk (0), Projects (2, 1 unread), Invoices (2, 0 unread). bob@example.com has INBOX (3, 1 unread, 1 flagged), Sent (1), Drafts (1), Archive (0), Trash (0), Junk (0)."
+    },
+    "editable-draft-messages": {
+      "status": "present",
+      "evidence": "alice@example.com Drafts contains 2 \\Draft messages ('Draft: November On-Call Handoff Notes' at 2026-10-28 10:00 UTC and 'Draft: Load Test Plan for Checkout API' at 2026-10-25 17:00 UTC); bob@example.com Drafts contains 'Draft: Q4 Roadmap Priorities'."
+    },
+    "sqlite-contacts-address-book": {
+      "status": "present",
+      "evidence": "SQLite contacts enabled (contacts.type=sqlite). alice@example.com has 7 contacts with full RFC 7095 jCard metadata (Bob Rivera, Clara Chen, Devon Patel, Elena Brooks, Hannah Lind, Marcus Webb, Priya Nair); bob@example.com has 2 contacts (Alice Vance, Elena Brooks)."
+    },
+    "preseeded-user-identities-and-preferences": {
+      "status": "present",
+      "evidence": "Primary identities ('Alice Vance' for alice@example.com, 'Bob Rivera' for bob@example.com) have exists=true so first login opens the populated Inbox directly without triggering the Edit Identity modal. Alice also has secondary identity 'Alice Vance (Release Ops)' (id='alice-releases', label='Release Engineering') and deterministic user settings (MessagesPerPage=20, UseThreads=true, ContactsAutosave=false)."
+    },
+    "sieve-filter-rules": {
+      "status": "present",
+      "evidence": "Active ManageSieve script 'rainloop.user' for alice@example.com (# RAINLOOP:SIEVE format) with 3 structured rules: enabled 'Route Cloud Hosting Invoices' (From+Subject -> Invoices), enabled 'File Project Atlas Updates' (Subject -> Projects), and disabled 'Auto-archive Digest Alerts' (From -> Archive + mark read)."
+    },
+    "admin-domain-configuration": {
+      "status": "present",
+      "evidence": "Admin panel (/?admin, admin / SnappyAdmin123!) has weakPassword=false, contacts.type='sqlite', default_domain='example.com', and verified example.com domain passing AdminDomainTest for IMAP (mailserver:143), SMTP (mailserver:587), and ManageSieve (mailserver:4190)."
+    }
+  }
+}

@@ -1,0 +1,2 @@
+alice@example.com:{PLAIN}AlicePass123!:5000:5000::/var/mail/vhosts/example.com/alice::
+bob@example.com:{PLAIN}BobPass123!:5000:5000::/var/mail/vhosts/example.com/bob::

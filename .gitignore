@@ -31,3 +31,5 @@
 /vendors/vanillaqr.js/
 /integrations/nextcloud/rainloop
 /integrations/owncloud/rainloop
+__pycache__/
+*.pyc

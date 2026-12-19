@@ -1,0 +1,46 @@
+services:
+  mailserver:
+    build:
+      context: ./tester-env-content/mailserver
+    image: tester-env-snappymail-mailserver:dev
+    hostname: mail.example.com
+    volumes:
+      - mail_data:/var/mail/vhosts
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 143 && nc -z 127.0.0.1 25 && nc -z 127.0.0.1 587 && nc -z 127.0.0.1 4190"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+      start_period: 2s
+    restart: unless-stopped
+
+  snappymail:
+    build:
+      context: .
+      dockerfile: .docker/release/Dockerfile
+    image: ${IMAGE_TAG:-tester-env-snappymail:dev}
+    environment:
+      - SECURE_COOKIES=false
+      - SNAPPYMAIL_ADMIN_PASSWORD=${SNAPPYMAIL_ADMIN_PASSWORD:-SnappyAdmin123!}
+      - MAILSERVER_HOST=mailserver
+    ports:
+      - "${PORT:-8270}:8888"
+    volumes:
+      - snappymail_data:/var/lib/snappymail
+      - ./tester-env-content/init-snappymail.sh:/tester-env-init.sh:ro
+      - ./tester-env-content/configure-snappymail.php:/tester-env-configure.php:ro
+    entrypoint: ["/bin/sh", "/tester-env-init.sh"]
+    depends_on:
+      mailserver:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8888/ >/dev/null 2>&1 || exit 1"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 3s
+    restart: unless-stopped
+
+volumes:
+  mail_data:
+  snappymail_data:

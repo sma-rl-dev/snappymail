@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# tester-env CLI for SnappyMail (the-djmaze/snappymail v3.3.3.1,
+# commit 4ac4698a7d8e5ad5dc49db7a60da9c9f628e8baa).
+#
+# Services (see docker-compose.tester-env.yml):
+#   snappymail  Built from editable source via .docker/release/Dockerfile
+#   mailserver  Lightweight Alpine Dovecot (IMAP 143, ManageSieve 4190, LMTP)
+#               + Postfix (SMTP 25/587) for domain example.com
+#
+# Deterministic credentials:
+#   Webmail user 1: alice@example.com / AlicePass123!
+#   Webmail user 2: bob@example.com   / BobPass123!
+#   Admin panel:    admin             / SnappyAdmin123!  (/?admin)
+set -euo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+COMPOSE_FILE="$SCRIPT_DIR/docker-compose.tester-env.yml"
+
+# IMAGE_TAG is set by scripts/rl-env to a content-addressed tag so identical
+# (baseline, patch-set) combos share an image. Manual invocations get :dev.
+IMAGE_NAME="${IMAGE_TAG:-tester-env-snappymail:dev}"
+RUN_ID="${RUN_ID:-}"
+PORT="${PORT:-8270}"
+CUSTOM_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-}"
+
+ADMIN_LOGIN="${SNAPPYMAIL_ADMIN_LOGIN:-admin}"
+ADMIN_PASSWORD="${SNAPPYMAIL_ADMIN_PASSWORD:-SnappyAdmin123!}"
+USER_EMAIL="${SNAPPYMAIL_TEST_USER_EMAIL:-alice@example.com}"
+USER_PASSWORD="${SNAPPYMAIL_TEST_USER_PASSWORD:-AlicePass123!}"
+
+log() { printf '==> %s\n' "$*"; }
+die() { printf '==> ERROR: %s\n' "$*" >&2; exit 1; }
+
+refresh_names() {
+  local suffix=""
+  [ -n "$RUN_ID" ] && suffix="-$RUN_ID"
+  if [ -n "$CUSTOM_PROJECT_NAME" ]; then
+    PROJECT_NAME="$CUSTOM_PROJECT_NAME"
+  else
+    PROJECT_NAME="tester-env-snappymail${suffix}"
+  fi
+  APP_URL="${TESTER_ENV_BROWSER_ORIGIN:-http://localhost:${PORT}}"
+  LOCAL_URL="http://127.0.0.1:${PORT}"
+}
+
+compose() {
+  IMAGE_TAG="$IMAGE_NAME" \
+  PORT="$PORT" \
+  SNAPPYMAIL_ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+    docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" --project-directory "$SCRIPT_DIR" "$@"
+}
+
+need_docker() {
+  command -v docker >/dev/null 2>&1 || die "docker is required"
+}
+
+http_status() {
+  local path="$1" out
+  out=$(curl -sS -o /dev/null -w '%{http_code}' "${LOCAL_URL}${path}" 2>/dev/null) || true
+  printf '%s' "${out:-000}"
+}
+
+wait_for_health() {
+  local deadline=$((SECONDS + 180)) status
+  log "waiting for SnappyMail HTTP 200 on ${LOCAL_URL}/"
+  while [ $SECONDS -lt $deadline ]; do
+    status=$(http_status "/")
+    if [ "$status" = "200" ]; then
+      log "web UI: UP (HTTP 200)"
+      return 0
+    fi
+    sleep 2
+  done
+  compose logs --tail 80 snappymail mailserver 2>&1 || true
+  die "SnappyMail did not become healthy within 180s"
+}
+
+cmd_deploy() {
+  need_docker
+  log "image ${IMAGE_NAME}"
+  log "compose project ${PROJECT_NAME}, port ${PORT}, browser origin ${APP_URL}"
+  compose up -d --build --remove-orphans
+  wait_for_health
+  log "SnappyMail is up: ${APP_URL}/ (local ${LOCAL_URL}/)"
+  log "admin panel: ${APP_URL}/?admin (${ADMIN_LOGIN} / ${ADMIN_PASSWORD})"
+  log "webmail users: alice@example.com / AlicePass123!, bob@example.com / BobPass123!"
+}
+
+cmd_seed() {
+  need_docker
+  local status
+  status=$(http_status "/")
+  [ "$status" = "200" ] || die "seed requires a running stack (HTTP ${status}); run ./tester-env deploy first"
+  log "seed: running tester-env-content/seed.py"
+  python3 "$SCRIPT_DIR/tester-env-content/seed.py" \
+    --base-url "$LOCAL_URL" \
+    --project-name "$PROJECT_NAME" \
+    --compose-file "$COMPOSE_FILE" \
+    --project-dir "$SCRIPT_DIR" \
+    || die "seed failed"
+}
+
+cmd_verify() {
+  need_docker
+  python3 "$SCRIPT_DIR/tester-env-content/verify.py" \
+    --base-url "$LOCAL_URL" \
+    --admin-login "$ADMIN_LOGIN" \
+    --admin-password "$ADMIN_PASSWORD" \
+    --user-email "$USER_EMAIL" \
+    --user-password "$USER_PASSWORD" \
+    || die "verify failed"
+  log "verify: PASS"
+}
+
+cmd_reset() {
+  need_docker
+  log "stopping ${PROJECT_NAME} and removing containers/volumes (snappymail_data, mail_data)"
+  compose down -v --remove-orphans >/dev/null 2>&1 || true
+  log "reset complete (image ${IMAGE_NAME} preserved)"
+}
+
+cmd_stop() {
+  need_docker
+  log "stopping ${PROJECT_NAME} (volumes preserved)"
+  compose stop >/dev/null
+  log "stopped"
+}
+
+cmd_status() {
+  need_docker
+  log "project: ${PROJECT_NAME}"
+  compose ps 2>/dev/null || log "no compose state"
+  local status_code
+  status_code=$(http_status "/")
+  log "http status: ${status_code}"
+  log "url: ${LOCAL_URL}/ (browser origin ${APP_URL}/)"
+  log "admin: ${APP_URL}/?admin (${ADMIN_LOGIN} / ${ADMIN_PASSWORD})"
+  log "users: alice@example.com / AlicePass123!, bob@example.com / BobPass123!"
+  log "image: ${IMAGE_NAME}"
+}
+
+cmd_logs() {
+  need_docker
+  local service="${1:-}"
+  if [ -n "$service" ]; then
+    compose logs -f --tail=200 "$service"
+  else
+    compose logs -f --tail=100
+  fi
+}
+
+usage() {
+  cat <<EOF
+Usage: ./tester-env <command> [--port PORT] [--run-id ID] [--project-name NAME]
+
+Commands:
+  deploy   Build from editable source (.docker/release/Dockerfile) and start
+           SnappyMail + local Dovecot/Postfix mailserver, wait for HTTP 200.
+  seed     Populate deterministic IMAP mailboxes, identities, settings, SQLite contacts, and Sieve filters.
+  verify   Verify web UI, admin domain config, identities, mailboxes, SQLite contacts, and Sieve filters.
+  reset    Run docker compose down -v (removes containers and volumes; keeps image).
+  stop     Stop containers while preserving volumes (alias: down).
+  status   Show compose state, HTTP status, URLs, credentials, and image tag.
+  logs     Tail container logs (optional service: snappymail | mailserver).
+  help     Show this help message.
+
+Environment:
+  IMAGE_TAG                    App image tag (default tester-env-snappymail:dev)
+  RUN_ID                       Scopes compose project, containers, and volumes
+  PORT                         Host port for SnappyMail (default 8270)
+  COMPOSE_PROJECT_NAME         Override compose project name
+  TESTER_ENV_BROWSER_ORIGIN    Browser-visible origin (default http://localhost:PORT)
+  SNAPPYMAIL_ADMIN_PASSWORD    Admin password (default SnappyAdmin123!)
+EOF
+}
+
+main() {
+  local command="" positional=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --run-id) RUN_ID="${2:-}"; shift 2 ;;
+      --run-id=*) RUN_ID="${1#*=}"; shift ;;
+      --port) PORT="${2:-}"; shift 2 ;;
+      --port=*) PORT="${1#*=}"; shift ;;
+      --project-name) CUSTOM_PROJECT_NAME="${2:-}"; shift 2 ;;
+      --project-name=*) CUSTOM_PROJECT_NAME="${1#*=}"; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) positional+=("$1"); shift ;;
+    esac
+  done
+  command="${positional[0]:-help}"
+  set -- "${positional[@]:1}"
+
+  refresh_names
+
+  case "$command" in
+    deploy) cmd_deploy ;;
+    seed) cmd_seed ;;
+    verify) cmd_verify ;;
+    reset) cmd_reset ;;
+    stop|down) cmd_stop ;;
+    status) cmd_status ;;
+    logs) cmd_logs "${1:-}" ;;
+    help) usage ;;
+    *) usage >&2; exit 2 ;;
+  esac
+}
+
+main "$@"
